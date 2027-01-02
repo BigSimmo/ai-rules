@@ -164,7 +164,8 @@ PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")  # whole path 
 # this list. High-risk PRs need an independent `REVIEW: APPROVE <sha>` (or Codex-clean + self-review, or owner
 # override + self-review); every other PR merges on green checks and resolved threads.
 HIGH_RISK_WORDS = (
-    "phi", "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault", "signer",
+    "phi", "patient-filter", "light-filter", "light-finder", "redact", "redaction", "secret", "credential", "onepassword",
+    "agentvault", "signer",
     "approve", "approval", "approver", "owner-approval", "hard-line", "hardline", "hard-stop", "hardstop", "emergency-stop",
     "estop", "guard", "guard-proxy", "privacy", "clinical",
 )
@@ -276,7 +277,8 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top\b.*$", re.I)
 # REVIEW: APPROVE; every other high-risk PR may instead pass on a clean automatic Codex review of the exact head
 # plus the author's self-review.
 TOP_RISK_WORDS = ("estop", "emergency-stop", "hardstop", "hard-stop", "hard-line", "hardline", "phi",
-                  "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault",
+                  "patient-filter", "light-filter", "light-finder", "redact", "redaction", "secret", "credential",
+                  "onepassword", "agentvault",
                   "signer", "approve", "approval", "approver", "owner-approval", "guard-proxy",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")

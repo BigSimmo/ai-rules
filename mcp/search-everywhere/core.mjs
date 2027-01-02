@@ -16,7 +16,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { checkPatientData, redactPatientData, PATIENT_MASK } from '../../patient-filter.mjs';
+import { checkPatientData, redactPatientData, PATIENT_MASK } from '../../light-guard.mjs';
 import { checkEstop, defaultEstopPath } from '../../hardstops.mjs';
 
 export const EXCLUSIONS = JSON.parse(readFileSync(new URL('./exclusions.json', import.meta.url), 'utf8'));
@@ -50,6 +50,10 @@ export function redactSecrets(text) {
 }
 
 // Links and paths can arrive URL-encoded (%20, %5C, %2F, '+'), so each value is checked both as given and decoded.
+// A link or path can't be hidden in place and still work, so it is left out.
+function hidesIn(v) {
+  return decodedForms(String(v)).some((form) => redactPatientData(form).redacted);
+}
 function decodedForms(v) {
   const raw = String(v);
   const forms = [raw];
@@ -294,14 +298,11 @@ export async function runSearch(rawArgs, {
       if (args.until && date && date > args.until) { dropped.after_until += 1; continue; }
       let title = clip(redactSecrets(raw.title || '(untitled)'), EXCLUSIONS.title_max_chars);
       let snippet = titlesOnly ? '' : clip(redactSecrets(raw.snippet || ''), EXCLUSIONS.snippet_max_chars);
-      let link = raw.link && !isExcludedPath(raw.link) ? redactSecrets(String(raw.link)).slice(0, 500) : null;
+      let link = raw.link && !isExcludedPath(raw.link) && !hidesIn(raw.link) ? redactSecrets(String(raw.link)).slice(0, 500) : null;
       // A file path is the only locator some sources give (OneDrive), so it is kept when there is no link.
-      let path = !link && raw.path && !isExcludedPath(raw.path) ? redactSecrets(String(raw.path)).slice(0, 500) : null;
-      if (door === 'cloud') {
-        // Title, snippet, link and path are judged together, links and paths also URL-decoded, so a name in one
-        // field and an identifier in another is caught.
-        if (hasPatientData(title, snippet, link, path)) { dropped.patient += 1; continue; }
-      } else {
+      let path = !link && raw.path && !isExcludedPath(raw.path) && !hidesIn(raw.path) ? redactSecrets(String(raw.path)).slice(0, 500) : null;
+      // Both doors hide the detail and keep the result (Josh, 1 Jan 2027).
+      {
         const masked = maskTitleAndSnippet(title, snippet);
         if (!masked) { dropped.patient += 1; continue; }
         ({ title, snippet } = masked);

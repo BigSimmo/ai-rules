@@ -225,19 +225,22 @@ check('paperclip-router routes non-patient WA Health SOP prompt and skips patien
 
   for (const nearMiss of [
     'Have codex review Jane Citizen (UMRN A1234567)',
-    'Have codex review Re Mrs Jane Citizen A1234567',
-    'Have codex review Citizen_Jane_A1234567.pdf',
-    'Have codex review Citizen-Jane-A1234567.pdf',
+    'Have codex review Re Mrs Jane Citizen MRN A1234567',
+    'Have codex review Citizen_Jane_UMRN_A1234567.pdf',
+    'Have codex review Citizen-Jane-UMRN-A1234567.pdf',
     'Have codex review Fwd: Re: jane citizen umrn a1234567',
     'Have codex review From: jane citizen <test@example.com>\nUMRN: a1234567',
-    `Have codex review ${'x'.repeat(260)} Jane Citizen A1234567`,
-    'Have codex review Jane\u200BCitizen A1234567',
+    `Have codex review ${'x'.repeat(260)} Jane Citizen UMRN A1234567`,
+    'Have codex review Jane\u200BCitizen UMRN A1234567',
   ]) {
     const res = evaluateRouting(nearMiss);
     assert.equal(res.trigger, false, `Expected near-miss block: ${nearMiss}`);
     assert.equal(res.reason, 'skip:secret_or_phi');
   }
-  for (const allowedText of ['Have codex review UMRN A1234567', 'Have codex review Jane Citizen clinical pathway']) {
+  // Josh, 1 Jan 2027: hide, don't block. The same shapes with an unlabelled code are allowed.
+  for (const allowedText of ['Have codex review UMRN A1234567', 'Have codex review Jane Citizen clinical pathway',
+    'Have codex review Re Mrs Jane Citizen A1234567', 'Have codex review Citizen_Jane_A1234567.pdf', 'Have codex review Citizen-Jane-A1234567.pdf',
+    `Have codex review ${'x'.repeat(260)} Jane Citizen A1234567`, 'Have codex review Jane\u200BCitizen A1234567']) {
     assert.equal(evaluateRouting(allowedText).trigger, true, `Expected standalone allow: ${allowedText}`);
   }
 });
@@ -246,10 +249,11 @@ check('precompact-capsule sanitizeText uses patient-filter redaction without bla
   const s1 = sanitizeText('Fix Jane Citizen UMRN: A1234567 and Medicare 2950 12345 1');
   assert.ok(!s1.includes('A1234567'));
   assert.ok(!s1.includes('2950 12345 1'));
-  // A bare UMRN is left alone by the core filter (19 Dec 2026); HARDSTOPS_STRICT=1 masks it again.
-  assert.ok(sanitizeText('Fix UMRN: A1234567').includes('A1234567'));
-  assert.ok(!strict(() => sanitizeText('Fix UMRN: A1234567 and NDIS participant number: 430123456')).includes('430123456'));
-  assert.ok(s1.includes('[PHI_REDACTED]'));
+  // Josh, 1 Jan 2027: hide, don't block. A labelled UMRN is hidden; an unlabelled code and an NDIS number pass.
+  assert.equal(sanitizeText('Fix UMRN: A1234567'), 'Fix UMRN: [patient number hidden]');
+  assert.equal(sanitizeText('Fix A1234567'), 'Fix A1234567');
+  assert.equal(strict(() => sanitizeText('Fix UMRN: A1234567 and NDIS participant number: 430123456')), 'Fix UMRN: [patient number hidden] and NDIS participant number: 430123456');
+  assert.ok(s1.includes('[patient number hidden]') && s1.includes('[Medicare number hidden]'));
 
   const s2 = sanitizeText('WA Health SOP at guidelines@health.wa.gov.au');
   assert.ok(s2.includes('WA Health SOP'));

@@ -37,8 +37,8 @@ from datetime import datetime, timezone
 
 def _load_patient_filter_module():
     candidates = (
-        pathlib.Path(__file__).resolve().parent.parent / 'patient_filter.py',
-        pathlib.Path(r'C:\Users\joshs\ai-rules\patient_filter.py'),
+        pathlib.Path(__file__).resolve().parent.parent / 'light_guard.py',
+        pathlib.Path(r'C:\Users\joshs\ai-rules\light_guard.py'),
     )
     for cand in candidates:
         if cand.is_file():
@@ -47,7 +47,7 @@ def _load_patient_filter_module():
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)
                 return mod
-    raise RuntimeError('patient_filter.py not found')
+    raise RuntimeError('light_guard.py not found')
 
 
 _PATIENT_FILTER = _load_patient_filter_module()
@@ -551,6 +551,11 @@ def _has_session_private_directive(text: str) -> bool:
 
 
 def redact_secrets(text: str) -> str:
+    """Keys and passwords, labelled patient numbers and Medicare numbers are hidden; the rest is kept (Josh, 1 Jan 2027)."""
+    return _PATIENT_FILTER.redact_patient_data(_redact_keys(text))[0]
+
+
+def _redact_keys(text: str) -> str:
     """Mask URL credentials, key assignments, CLI flags, bearer/provider tokens, PEMs, and JWTs."""
     if not text:
         return ''
@@ -650,8 +655,8 @@ def _is_phi_or_optout(text: str, *, user_origin: bool = True) -> bool:
         return False
     # Josh, 24 Dec 2026: an error traceback is ordinary coding work and is no longer excluded.
     return (
-        bool(check_patient_data(text, tier=PATIENT_WRITE_TIER)['blocked'])
-        or (user_origin and (_has_direct_optout(text) or _has_session_private_directive(text)))
+        # Patient numbers no longer stop a save: redact_secrets hides them (Josh, 1 Jan 2027).
+        user_origin and (_has_direct_optout(text) or _has_session_private_directive(text))
     )
 
 
@@ -3411,7 +3416,10 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
             f"{_filter_what(reasons)} ({', '.join(reasons)}) in Colab arguments."
         )
     if not strict:
-        held = _colab_patient_named(inner_args)
+        # Josh, 2 Jan 2027, 2:01 am ("Yes make the Colab check lighter too"): held only for a labelled patient number, not for a
+        # name. The PC's Colab server hides the labelled numbers that pass here.
+        held = ('labelled_patient_number' in _PATIENT_FILTER.redact_object_patient_data(inner_args)['reasons']
+                and _colab_patient_named(inner_args))
         if held:
             return f'Colab: held back because it names a patient ({held}). If this is a false alarm, Josh can release it.'
     for s in _iter_strings(inner_args):
@@ -5332,8 +5340,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     # a save the agent chose to make; the user's own opt-out still stops automatic capture.
     hard_blocked = (
         check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)['blocked']
-        or any(_has_unquoted_private_tag(t) or redact_secrets(t) != t for t in texts)
-        or redact_secrets(raw) != raw
+        or any(_has_unquoted_private_tag(t) or _redact_keys(t) != t for t in texts)
+        or _redact_keys(raw) != raw
     )
     if hard_blocked:
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}

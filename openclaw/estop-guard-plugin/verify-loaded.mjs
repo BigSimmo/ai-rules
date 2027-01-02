@@ -24,6 +24,9 @@ const REQUIRED_FILES = [
   'cloud-intake.mjs',
   'hardstops.mjs',
   'patient-filter.mjs',
+  'light-filter.mjs',
+  'light-finder.mjs',
+  'light-guard.mjs',
 ];
 const pluginDir = path.dirname(fileURLToPath(import.meta.url));
 const fail = (m) => { console.error(`FAIL: ${m}`); process.exit(1); };

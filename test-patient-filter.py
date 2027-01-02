@@ -184,7 +184,10 @@ def main() -> int:
     check('colab_allows_name_dob', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is None)
     check('colab_allows_secrets_path_name', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is None)
     check('colab_blocks_umrn_and_name', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
-    check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4000 0566 5566 5556"'}) is not None)
+    # Josh, 1 Jan 2027: hide, don't block. Card numbers pass; a Medicare number and a password are still refused.
+    check('colab_allows_card', sm_hook._colab_privacy_deny({'script': 'card = "4000 0566 5566 5556"'}) is None)
+    check('colab_blocks_medicare', sm_hook._colab_privacy_deny({'script': 'Medicare 2950 12345 1'}) is not None)
+    check('colab_blocks_password', sm_hook._colab_privacy_deny({'script': 'pass' + 'word="Hunter2-Example!"'}) is not None)
     # Josh, 23 Dec 2026 ("Hold patient-named docs"): Colab holds a call only when it names a patient. All records made up.
     _colab_held = (
         ('colab_holds_patient_line_umrn', {'script': 'print("Patient: Jane Testcase  UMRN 0000000")'}),
@@ -192,13 +195,13 @@ def main() -> int:
         ('colab_holds_labelled_mrn_then_name', {'text': 'MRN 4455667 - TESTCASE, Jane'}),
         ('colab_holds_name_on_line_above_umrn', {'text': 'Jane Testcase\nUMRN: 4455667'}),
         ('colab_holds_name_and_umrn_fields', {'patient_name': 'Jane Testcase', 'umrn': '4455667'}),
-        ('colab_holds_unlabelled_number_on_patient_line', {'text': 'Name: TESTCASE, Jane  A4455667'}),
         ('colab_holds_lower_case_patient_line', {'text': 'patient: jane testcase, umrn 4455667'}),
     )
     for _name, _args in _colab_held:
         _r = sm_hook._colab_privacy_deny(_args)
         check(_name, _r is not None and 'names a patient' in _r and 'Testcase' not in _r and '4455667' not in _r, repr(_r))
     _colab_passes = (
+        ('colab_passes_unlabelled_number', {'text': 'Name: TESTCASE, Jane  A4455667'}),  # lighter since 2 Jan 2027
         ('colab_passes_staff_name_alone', {'text': 'Author: Dr Alex Testwriter, Consultant Psychiatrist. Reviewed 2026.'}),
         ('colab_passes_staff_name_beside_umrn', {'text': 'Reviewed by Dr Alex Testwriter. Audit UMRN 4455667'}),
         ('colab_passes_number_no_name', {'text': 'UMRN 4455667 checked against the list'}),
@@ -217,7 +220,9 @@ def main() -> int:
     check('colab_still_refuses_secret', sm_hook._colab_privacy_deny({'code': f'key = "{_fake_tok}"'}) is not None)
     check('colab_still_refuses_pem', sm_hook._colab_privacy_deny({'code': '-----BEGIN RSA PRIVATE ' + 'KEY-----\nMIIE'}) is not None)
     with strict():
-        check('colab_strict_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is not None)
+        # Josh, 1 Jan 2027: a name and date of birth pass; a labelled patient number is still refused.
+        check('colab_strict_allows_name_dob', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is None)
+        check('colab_strict_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
         check('colab_strict_blocks_secrets_path', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is not None)
 
     check(
@@ -244,18 +249,31 @@ def main() -> int:
     )
     for label, payload in [
         ('paren_umrn', {'method': 'POST', 'body': 'Jane Citizen (UMRN A1234567)'}),
+        ('re_mrs', {'method': 'POST', 'body': 'Re Mrs Jane Citizen MRN A1234567'}),
+        ('filename', {'method': 'POST', 'body': 'Citizen_Jane_UMRN_A1234567.pdf'}),
+        ('hyphen_filename', {'method': 'POST', 'body': 'Citizen-Jane-UMRN-A1234567.pdf'}),
+        ('fwd_lowercase', {'method': 'POST', 'body': 'Fwd: jane citizen umrn a1234567'}),
+        ('from_header_lowercase', {'method': 'POST', 'body': 'From: jane citizen <test@example.com>\nUMRN: a1234567'}),
+        ('long_text', {'method': 'POST', 'body': ('x' * 260) + ' Jane Citizen UMRN A1234567'}),
+        ('zero_width', {'method': 'POST', 'body': 'Jane\u200BCitizen UMRN A1234567'}),
+        ('cross_field', {'method': 'POST', 'title': 'Jane Citizen', 'body': 'UMRN A1234567'}),
+    ]:
+        check(
+            f'mcp_paperclip_write_blocks_{label}',
+            sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', payload)['decision'] == 'deny',
+        )
+    # Josh, 1 Jan 2027: hide, don't block. The same shapes with an unlabelled code are allowed.
+    for label, payload in [
         ('re_mrs', {'method': 'POST', 'body': 'Re Mrs Jane Citizen A1234567'}),
         ('filename', {'method': 'POST', 'body': 'Citizen_Jane_A1234567.pdf'}),
         ('hyphen_filename', {'method': 'POST', 'body': 'Citizen-Jane-A1234567.pdf'}),
-        ('fwd_lowercase', {'method': 'POST', 'body': 'Fwd: jane citizen umrn a1234567'}),
-        ('from_header_lowercase', {'method': 'POST', 'body': 'From: jane citizen <test@example.com>\nUMRN: a1234567'}),
         ('long_text', {'method': 'POST', 'body': ('x' * 260) + ' Jane Citizen A1234567'}),
         ('zero_width', {'method': 'POST', 'body': 'Jane\u200BCitizen A1234567'}),
         ('cross_field', {'method': 'POST', 'title': 'Jane Citizen', 'body': 'A1234567'}),
     ]:
         check(
-            f'mcp_paperclip_write_blocks_{label}',
-            sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', payload)['decision'] == 'deny',
+            f'mcp_paperclip_write_allows_unlabelled_{label}',
+            sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', payload)['decision'] == 'allow',
         )
     check(
         'mcp_paperclip_write_allows_standalone_umrn',
@@ -326,7 +344,10 @@ def main() -> int:
     check('composio_gmail_draft_umrn_name_denied', sm_hook._classify_non_sm_mcp('composio', 'composio_multi_execute_tool', 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', {'tools': [{'tool_slug': 'GMAIL_CREATE_EMAIL_DRAFT', 'arguments': {'recipient_email': 'x@example.com', 'body': 'Jane Citizen UMRN 1234567'}}]})['decision'] == 'deny')
     # Memory uses the same rule as Paperclip (merged-PR audit item 2).
     for _t in ('Review Mr Smith UMRN 1234567', 'Review bloods for Josh Simpson, UMRN 1234567', 'MRN: 123456\nJane Citizen'):
-        check(f'sm_memory_same_rule_{_t[:12]}', sm_hook._is_phi_or_optout(_t) is True)
+        # Josh, 1 Jan 2027: hide, don't block. The save goes ahead with the number hidden.
+        check(f'sm_memory_same_rule_{_t[:12]}', sm_hook._is_phi_or_optout(_t) is False)
+        _hid = sm_hook.redact_secrets(_t)
+        check(f'sm_memory_hides_{_t[:12]}', '123456' not in _hid and '[patient number hidden]' in _hid, _hid)
     # The shared masking function.
     _m = pf.redact_object_patient_data({'title': 'Review bloods for Jane Citizen, UMRN 1234567', 'body': 'check lithium level'})
     check('redact_masks_name_and_number', _m['changed'] and not _m['blocked'] and _m['value']['title'] == f'Review bloods for {pf.PATIENT_MASK}, {pf.PATIENT_MASK}' and _m['value']['body'] == 'check lithium level', str(_m))
@@ -366,7 +387,9 @@ def main() -> int:
     # Memory option A (Josh 10 Dec 2026): Supermemory uses the 'read' tier (identifier AND name only).
     check('memory_name_no_id_allowed', sm_hook._is_phi_or_optout('Patient: Jane Citizen on clozapine, DOB 14/05/1982') is False)
     check('memory_id_alone_allowed', sm_hook._is_phi_or_optout('UMRN: A1234567 workflow note') is False)
-    check('memory_id_plus_name_blocked', sm_hook._is_phi_or_optout('Patient: Jane Citizen UMRN: A1234567') is True)
+    # Josh, 1 Jan 2027: hide, don't block.
+    check('memory_id_plus_name_kept', sm_hook._is_phi_or_optout('Patient: Jane Citizen UMRN: A1234567') is False)
+    check('memory_id_plus_name_hidden', sm_hook.redact_secrets('Patient: Jane Citizen UMRN: A1234567') == 'Patient: Jane Citizen UMRN: [patient number hidden]')
     check('memory_optout_still_blocked', sm_hook._is_phi_or_optout('do not save this') is True)
     with strict():
         check('store_send_unchanged_name_dob', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='store_send')['blocked'] is True)

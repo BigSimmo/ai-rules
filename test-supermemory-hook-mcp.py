@@ -553,7 +553,7 @@ def main():
             assert "Firefly" not in posted_docs[0]["content"]
             assert "Perth" in posted_docs[0]["content"]
 
-            # Codex P1 (PR #226): patient-identifying user turn must suppress its associated assistant response (including across Stop calls).
+            # Josh, 1 Jan 2027: hide, don't block. A patient-identifying turn is saved with the number hidden.
             posted_docs.clear()
             tp_phi = pathlib.Path(tmpdir) / "transcript_phi.jsonl"
             tp_phi.write_text(
@@ -562,13 +562,18 @@ def main():
                 encoding="utf-8",
             )
             assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
-            assert posted_docs == [], f"PHI turn leaked assistant response: {posted_docs}"
+            assert len(posted_docs) == 1, posted_docs
+            body = posted_docs[0]["content"]
+            assert "1234567" not in body and "Jane Citizen UMRN: [patient number hidden]" in body and "clozapine 300 mg nightly" in body, body
             st_phi = mod.load_state("t_phi", pathlib.Path(tmpdir) / "state")
-            assert st_phi.get("lastCapturedStep") == 1 and st_phi.get("lastTurnExcluded") is True
+            assert st_phi.get("lastCapturedStep") == 1 and not st_phi.get("lastTurnExcluded"), st_phi
+            posted_docs.clear()
             with tp_phi.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Follow-up dosing note without identifiers."}) + "\n")
+                fh.write(json.dumps({"step_index": 2, "type": "USER_INPUT", "content": "And the follow-up?"}) + "\n")
+                fh.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Follow-up dosing note for MRN 7654321."}) + "\n")
             assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
-            assert posted_docs == [], f"cross-Stop PHI response leaked: {posted_docs}"
+            later = json.dumps(posted_docs)
+            assert "Follow-up dosing note" in later and "7654321" not in later and "1234567" not in later, later
         finally:
             mod._state_dir_for = orig_state_dir
             mod.load_api_key = orig_load_key

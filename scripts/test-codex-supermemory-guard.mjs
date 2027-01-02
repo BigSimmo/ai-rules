@@ -106,21 +106,12 @@ test('ordinary session text is sent byte for byte', () => {
   assert.equal(guardJsonBody(query), query);
 });
 
-test('patients, ID numbers and patient-tool sessions are refused, and the error does not hold the text', () => {
+test('patient-tool sessions and bodies that cannot be checked or masked are refused, and the error does not hold the text', () => {
   for (const [label, body] of Object.entries({
-    'name and hospital number': session(said(CLEAN), said(`${NAME} UMRN ${NUMBER} was reviewed`)),
-    'name and number in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ patient_name: NAME, umrn: NUMBER }) })),
-    'Medicare in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ medicareNumber: CARD }) })),
-    'tax file number': session(said(`TFN: ${TFN}`)),
-    'tax file number split by control characters': session(said(`TFN: ${TFN.replaceAll(' ', '\u0001 ')}`)),
-    'password label split by an invisible character': session(said(`pass\uFEFFword: ${SECRET}`)),
     'Medicare in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { medicareNumber: CARD }) })),
     'password in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { password: SECRET }) })),
     'more text than can be checked in time': JSON.stringify({ content: `${said('x'.repeat(10_000_000))}\n` }),
-    'labelled number inside message record': session(said(`MRN ${NUMBER.slice(1)}`)),
     'patient in a metadata name': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { [`${NAME} MRN ${NUMBER}`]: true } }),
-    'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
-    'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
     'mail tool by name': session(line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' }), said(CLEAN)),
     ...Object.fromEntries(['mcp__josh_mail__mail_search', 'mcp__Josh-Mail__mail_read', 'mail_thread', 'josh_personal__mail_attachments'].map((name) => [`Josh Mail tool ${name}`, session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN))])),
     'Josh Mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mail_search({})' })),
@@ -136,17 +127,43 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
   }
 });
 
+// Josh, 1 Jan 2027: hide, don't block.
+test('labelled patient numbers, Medicare numbers and passwords are hidden and the save goes ahead', () => {
+  for (const [label, body] of Object.entries({
+    'name and hospital number': session(said(CLEAN), said(`${NAME} UMRN ${NUMBER} was reviewed`)),
+    'name and number in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ patient_name: NAME, umrn: NUMBER }) })),
+    'Medicare in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ medicareNumber: CARD }) })),
+    'password label split by an invisible character': session(said(`pass\uFEFFword: ${SECRET}`)),
+    'labelled number inside message record': session(said(`MRN ${NUMBER.slice(1)}`)),
+    'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
+    'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
+  })) {
+    const out = guardJsonBody(body);
+    assert.ok(![NUMBER, NUMBER.slice(1), CARD, SECRET].some((v) => out.includes(v)), label);
+    assert.match(out, /\[(patient number|Medicare number|password) hidden\]/, label);
+  }
+  assert.ok(guardJsonBody(session(said(`${NAME} UMRN ${NUMBER} was reviewed`))).includes(`${NAME} UMRN [patient number hidden] was reviewed`));
+  // Tax file numbers now pass unchanged.
+  for (const text of [`TFN: ${TFN}`, `TFN: ${TFN.replaceAll(' ', '\u0001 ')}`]) {
+    const body = session(said(text));
+    assert.equal(guardJsonBody(body), body, text);
+  }
+});
+
 test('bare hospital numbers and work addresses are allowed by default and refused in strict mode', () => {
   const prev = process.env.HARDSTOPS_STRICT;
   const strictCases = {
     'number in the turn after the name': session(said(`Number is ${NUMBER}`)),
     'number in a file name': session(said(`Saved scan_${NUMBER}.pdf`)),
     'number split by a tag character': session(said(`Number is ${NUMBER.slice(0, 3)}\u{E0020}${NUMBER.slice(3)}`)),
-    'labelled number inside a list, no name': session(line({ type: 'function_call_output', output: JSON.stringify({ umrn: [Number(NUMBER.slice(1))] }) })),
     'Health WA address': session(said(`Reply to ${WORK_ADDRESS}`)),
   };
+  const inList = session(line({ type: 'function_call_output', output: JSON.stringify({ umrn: [Number(NUMBER.slice(1))] }) }));
   try {
     delete process.env.HARDSTOPS_STRICT;
+    // Josh, 1 Jan 2027: a labelled number is hidden, not blocked.
+    const hidden = guardJsonBody(inList);
+    assert.ok(!hidden.includes(NUMBER.slice(1)) && hidden.includes('[patient number hidden]'));
     for (const [label, body] of Object.entries(strictCases)) {
       assert.equal(guardJsonBody(body), body, `default mode should allow: ${label}`);
     }
@@ -154,6 +171,7 @@ test('bare hospital numbers and work addresses are allowed by default and refuse
     for (const [label, body] of Object.entries(strictCases)) {
       assert.throws(() => guardJsonBody(body), /not sent/, `strict mode should refuse: ${label}`);
     }
+    assert.ok(!guardJsonBody(inList).includes(NUMBER.slice(1)), 'strict mode hides the labelled number in a list');
   } finally {
     if (prev === undefined) delete process.env.HARDSTOPS_STRICT;
     else process.env.HARDSTOPS_STRICT = prev;
@@ -315,7 +333,10 @@ test('the real hook process: clean is sent, a patient is not, a missing guard st
   const clean = session(said(CLEAN));
   const hook = (body) => runHook(file, root, { body, transcript_path: transcript(root, said(CLEAN)) });
   assert.deepEqual((await hook(clean)).sent, [{ url: SENT_TO, body: clean }]);
-  assert.match((await hook(session(said(`${NAME} UMRN ${NUMBER}`)))).out, /^failed .*not sent/);
+  // Josh, 1 Jan 2027: hide, don't block.
+  const hidden = (await hook(session(said(`${NAME} UMRN ${NUMBER}`)))).sent;
+  assert.equal(hidden.length, 1);
+  assert.ok(!hidden[0].body.includes(NUMBER) && hidden[0].body.includes(`${NAME} UMRN [patient number hidden]`));
   assert.match((await runHook(file, root, { body: clean })).out, /^failed .*transcript/);
   const stopped = { code: 0, out: '', sent: [] };
   chmodSync(file, 0o644); // turnOn leaves it read-only

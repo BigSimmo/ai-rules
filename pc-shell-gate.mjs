@@ -32,7 +32,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkEstop, defaultEstopPath, isSecretPrintCommand } from './hardstops.mjs';
-import { redactPatientData } from './patient-filter.mjs';
+import { redactPatientData } from './light-guard.mjs';
 import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv, isLowRisk } from './cloud-intake.mjs';
 
 // Only caps how much of a command the log keeps. Long commands are no longer refused (19 Dec 2026 guard strip).

@@ -26,7 +26,7 @@ test('vendored cloud-intake.mjs matches the repo copy', () => {
 
 test('vendored hardstops.mjs and patient-filter.mjs match the repo copies', () => {
   const norm = p => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
-  for (const f of ['hardstops.mjs', 'patient-filter.mjs']) {
+  for (const f of ['hardstops.mjs', 'patient-filter.mjs', 'light-filter.mjs', 'light-finder.mjs', 'light-guard.mjs']) {
     assert.equal(norm(path.join(here, f)), norm(path.join(here, '..', '..', f)), `copy ${f} from the repo root into openclaw/estop-guard-plugin/`);
   }
 });
@@ -45,15 +45,16 @@ test('node exec gets the shared hardstops: push to main and force-push are refus
 
 test('file transfer and MCP-shaped tools get the one core content filter; clinical text passes', () => {
   const card = ['4000', '0566', '5566', '5556'].join(' ');
-  // 31 Dec 2026: Josh's own card, tax file and passport numbers are held, like a secret.
-  assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: `card ${card}` })));
+  // Josh, 1 Jan 2027: hide, don't block. Only labelled patient numbers, Medicare numbers and passwords are held;
+  // card, tax file and passport numbers now go through.
+  assert.equal(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: `card ${card}` }), undefined);
   assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: 'pass' + 'word: Hunter2-Example!' })));
   assert.ok(blocked(decideCoreNode({ toolName: 'nodes', params: invoke('file.write', { path: 'C:/Temp/a.txt', content: 'John Smith UMRN 1234567' }), ctx: cloud })));
   assert.equal(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: 'Clozapine titration: start 12.5 mg, check FBC weekly' }), undefined);
   assert.equal(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: 'UMRN 1234567' }), undefined);
-  assert.ok(blocked(nodeCall('mcp__made_up_new__save', { text: 'TFN 123 456 782' })), 'unknown MCP tool');
+  assert.equal(nodeCall('mcp__made_up_new__save', { text: 'TFN 123 456 782' }), undefined, 'unknown MCP tool');
   assert.ok(blocked(nodeCall('mcp__made_up_new__save', { text: 'John Smith UMRN 1234567' })), 'unknown MCP tool patient');
-  assert.ok(blocked(nodeCall('made_up_tool', { text: 'Passport number PA1234567' }, cloud, { toolOwnerPluginId: 'node-mcp' })), 'node MCP');
+  assert.equal(nodeCall('made_up_tool', { text: 'Passport number PA1234567' }, cloud, { toolOwnerPluginId: 'node-mcp' }), undefined, 'node MCP');
   assert.ok(blocked(nodeCall('made_up_tool', { text: 'Jane Citizen Medicare 2950 12345 1' }, cloud, { toolOwnerPluginId: 'node-mcp' })), 'node MCP patient');
   assert.equal(nodeCall('mcp__made_up_new__save', { text: 'See the WA Health SOP on health.wa.gov.au' }), undefined);
   assert.ok(blocked(nodeCall('made_up_tool', { command: 'git push origin main' }, cloud, { toolOwnerPluginId: 'node-mcp' })), 'node MCP command');
@@ -157,7 +158,7 @@ test('paths: Windows tricks do not hide an ESTOP or secret file', () => {
 
 test('plugin modules load through require() (no top-level await; the gateway loader require()s the plugin)', () => {
   const require = createRequire(import.meta.url);
-  for (const m of ['./cloud-origin-core.mjs', './cloud-intake.mjs', './estop-core.mjs', './hardstops.mjs', './patient-filter.mjs']) {
+  for (const m of ['./cloud-origin-core.mjs', './cloud-intake.mjs', './estop-core.mjs', './hardstops.mjs', './patient-filter.mjs', './light-filter.mjs', './light-finder.mjs', './light-guard.mjs']) {
     assert.doesNotThrow(() => require(m), m);
   }
 });
