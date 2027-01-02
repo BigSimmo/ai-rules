@@ -248,7 +248,8 @@ export function mailReasons(toolName, toolInput) {
     return reasons;
   }
   if (server === 'crosswalk' || server.includes('crosswalk') || base === 'mail') {
-    if (base === 'mail' && ['send', 'reply', 'forward'].includes(String(input.action ?? '').toLowerCase())) {
+    // Crosswalk renamed this tool (mail_send_and_manage_subscriptions): any crosswalk mail_* name is the mail tool.
+    if (/^mail(?:_|$)/i.test(base) && ['send', 'reply', 'forward'].includes(String(input.action ?? '').toLowerCase())) {
       reasons.push('Crosswalk sends mail');
     }
     return reasons;

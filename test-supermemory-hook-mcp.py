@@ -607,6 +607,10 @@ def main():
         ("crosswalk agent mail allow", mcp("crosswalk", "mail", {"action": "send", "to": "1111-2222-3333-4444@crosswalk.to"}), "allow"),
         ("crosswalk human mail ask", mcp("crosswalk", "mail", {"action": "send", "to": "human@example.com"}), "ask"),
         ("crosswalk WA deny", mcp("crosswalk", "mail", {"action": "send", "to": "doc@health.wa.gov.au"}), "deny"),
+        ("crosswalk renamed mail human ask", mcp("crosswalk", "mail_send_and_manage_subscriptions", {"action": "send", "to": ["human@example.com"]}), "ask"),
+        ("crosswalk renamed mail WA deny", mcp("crosswalk", "mail_send_and_manage_subscriptions", {"action": "send", "to": ["doc@health.wa.gov.au"]}), "deny"),
+        ("crosswalk renamed mail draft allow", mcp("crosswalk", "mail_send_and_manage_subscriptions", {"action": "draft", "to": ["human@example.com"]}), "allow"),
+        ("crosswalk renamed secrets ask", mcp("crosswalk", "secrets_store_and_fetch_keys", {"action": "get", "name": "x"}), "ask"),
         ("composio search allow", mcp("composio", "COMPOSIO_SEARCH_TOOLS", {"query": "gmail"}), "allow"),
         # Josh, 10 Dec 2026: clearly read-only Composio calls allow; anything else still asks.
         ("composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),

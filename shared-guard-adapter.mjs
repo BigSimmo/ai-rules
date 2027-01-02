@@ -2497,7 +2497,8 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   }
 
   if (server === 'crosswalk' || server.includes('crosswalk')) {
-    if (target === 'secrets') {
+    // Crosswalk renamed this tool (secrets_store_and_fetch_keys): any crosswalk secrets_* name is the secrets tool.
+    if (/^secrets(?:_|$)/i.test(target)) {
       return {
         decision: 'deny',
         hard: true,
